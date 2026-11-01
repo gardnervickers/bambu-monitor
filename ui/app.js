@@ -11,13 +11,25 @@ const STATE_LABELS = {
   FINISH: "Finished",
   FAILED: "Failed",
 };
+const SPEEDS = { 1: "Silent", 2: "Standard", 3: "Sport", 4: "Ludicrous" };
 const ACTIVE = new Set(["RUNNING", "PAUSE", "PREPARE"]);
+const STALL_MS = 8000;
+
+const ICONS = {
+  ok: '<svg viewBox="0 0 20 20"><path d="M5 10.5l3.2 3.2L15 6.8"/></svg>',
+  bad: '<svg viewBox="0 0 20 20"><path d="M6 6l8 8M14 6l-8 8"/></svg>',
+  idle: '<svg viewBox="0 0 20 20"><path d="M6 10h8"/></svg>',
+  expand: "M3 8V3h5M17 12v5h-5M3 3l5.5 5.5M17 17l-5.5-5.5",
+  collapse: "M8.5 3v5.5H3M11.5 17v-5.5H17M8.5 8.5 3 3M11.5 11.5 17 17",
+};
 
 let printers = [];
 let selected = 0;
 // The popover starts hidden; the backend announces when it opens.
 let visible = false;
+let expanded = false;
 let camera = { id: null, state: "connecting", message: null };
+let lastFrameAt = 0;
 let stopArmed = null;
 
 try {
@@ -25,18 +37,29 @@ try {
 } catch {}
 
 function select(id) {
+  if (id === selected) return;
   selected = id;
   try {
     localStorage.setItem("selected", String(id));
   } catch {}
   $("frame").classList.remove("on");
   camera = { id, state: "connecting", message: null };
+  lastFrameAt = 0;
+  stopArmed = null;
   syncCamera();
   render();
 }
 
 function syncCamera() {
   invoke("set_camera", { id: visible && printers.length ? selected : null });
+}
+
+function setExpanded(value) {
+  expanded = value;
+  document.body.classList.toggle("expanded", expanded);
+  $("expand-path").setAttribute("d", expanded ? ICONS.collapse : ICONS.expand);
+  $("expand").title = expanded ? "Shrink" : "Enlarge";
+  invoke("set_expanded", { expanded });
 }
 
 function duration(min) {
@@ -63,25 +86,26 @@ function dotClass(p) {
   return "online";
 }
 
+function sentence(s) {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function el(tag, className, text) {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
 function renderTabs() {
-  const tabs = $("tabs");
-  tabs.replaceChildren(
+  $("tabs").replaceChildren(
     ...printers.map((p) => {
-      const b = document.createElement("button");
-      b.className = "tab";
+      const b = el("button", "tab");
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(p.id === selected));
-      const dot = document.createElement("span");
-      dot.className = `dot ${dotClass(p)}`;
-      const name = document.createElement("span");
-      name.textContent = p.name;
-      b.append(dot, name);
-      if (ACTIVE.has(p.state) && p.percent != null) {
-        const sub = document.createElement("span");
-        sub.className = "sub";
-        sub.textContent = `${Math.round(p.percent)}%`;
-        b.append(sub);
-      }
+      b.title = p.model.toUpperCase();
+      b.append(el("span", `dot ${dotClass(p)}`), el("span", null, p.name));
+      if (ACTIVE.has(p.state) && p.percent != null) b.append(el("span", "sub", `${Math.round(p.percent)}%`));
       b.onclick = () => select(p.id);
       return b;
     }),
@@ -90,42 +114,108 @@ function renderTabs() {
 
 function renderTemps(p) {
   const temps = [...p.nozzles, p.bed, p.chamber].filter(Boolean);
+  $("temps").hidden = temps.length === 0;
   $("temps").replaceChildren(
     ...temps.map((t) => {
-      const el = document.createElement("div");
       const heating = t.target > 0 && Math.abs(t.target - t.current) > 3;
-      el.className = `temp${heating ? " heating" : ""}`;
-      const k = document.createElement("span");
-      k.className = "k";
-      k.textContent = t.label;
-      const v = document.createElement("span");
-      v.className = "v";
-      v.textContent = `${Math.round(t.current)}°`;
-      el.append(k, v);
-      if (t.target > 0) {
-        const tgt = document.createElement("span");
-        tgt.className = "t";
-        tgt.textContent = `/ ${Math.round(t.target)}°`;
-        el.append(tgt);
-      }
-      return el;
+      const box = el("div", `temp${heating ? " heating" : ""}`);
+      const v = el("span", "v", `${Math.round(t.current)}°`);
+      if (t.target > 0) v.append(el("span", "t", `${heating ? "→" : "/"} ${Math.round(t.target)}°`));
+      box.append(el("span", "k", t.label), v);
+      return box;
     }),
   );
 }
 
 function renderCamera(p) {
   const msg = $("camera-msg");
-  const live = camera.id === selected && camera.state === "live";
+  const ours = camera.id === selected;
+  const live = ours && camera.state === "live" && lastFrameAt > 0;
+  const stalled = live && Date.now() - lastFrameAt > STALL_MS;
   $("live").hidden = !live;
-  if (live) {
-    msg.textContent = "";
-  } else if (camera.id === selected && camera.state === "error") {
-    msg.textContent = `Camera unavailable: ${camera.message || "unknown error"}`;
-  } else if (p.connection === "offline") {
-    msg.textContent = "Printer offline";
-  } else {
-    msg.textContent = "Connecting to camera…";
+  $("live").classList.toggle("stalled", stalled);
+  $("live-text").textContent = stalled ? "STALLED" : "LIVE";
+
+  let text = "";
+  if (!live) {
+    if (p.connection === "offline") text = "Printer offline";
+    else if (ours && camera.state === "error") text = sentence(camera.message || "camera unavailable");
+    else text = "Connecting to camera…";
   }
+  $("camera-text").textContent = text;
+  $("camera-off").toggleAttribute("hidden", live || text.startsWith("Connecting"));
+  msg.hidden = live;
+  msg.classList.toggle("loading", !live && text.startsWith("Connecting"));
+
+  const active = ACTIVE.has(p.state);
+  $("cam-progress-fill").parentElement.hidden = !active;
+  $("cam-progress-fill").style.width = `${active ? p.percent ?? 0 : 0}%`;
+  $("cam-progress-fill").className = p.state === "PAUSE" ? "paused" : "";
+}
+
+function renderJob(p) {
+  const online = p.connection === "online";
+  const active = online && ACTIVE.has(p.state);
+  const stage = $("stage");
+  const percent = $("percent");
+
+  $("task").textContent = p.task || (online ? "No print job" : p.name);
+  stage.className = "stage";
+  percent.replaceChildren();
+  $("progress").hidden = !active;
+
+  if (!online) {
+    stage.textContent = p.connection === "offline" ? p.connection_error || "Can't reach the printer" : "Connecting…";
+    if (p.connection === "offline") stage.classList.add("bad");
+    return;
+  }
+  if (p.print_error) {
+    stage.textContent = `Error ${p.print_error.toString(16).toUpperCase()}`;
+    stage.classList.add("bad");
+  } else if (active) {
+    const eta = p.remaining_min > 0 ? `Done at ${finishTime(p.remaining_min)}` : STATE_LABELS[p.state];
+    stage.textContent = p.state === "PAUSE" ? p.stage || "Paused" : p.stage || eta;
+    if (p.state === "PAUSE") stage.classList.add("warn");
+  } else if (p.state === "FINISH") {
+    stage.textContent = p.total_layers ? `Finished · ${p.total_layers} layers` : "Finished";
+    stage.classList.add("ok");
+  } else if (p.state === "FAILED") {
+    stage.textContent = p.layer ? `Failed at layer ${p.layer}` : "Failed";
+    stage.classList.add("bad");
+  } else {
+    stage.textContent = p.hms_count ? `${p.hms_count} printer notice${p.hms_count > 1 ? "s" : ""}` : "Ready to print";
+  }
+
+  if (active) {
+    percent.innerHTML = `${Math.round(p.percent ?? 0)}<small>%</small>`;
+    const fill = $("bar-fill");
+    fill.style.width = `${p.percent ?? 0}%`;
+    fill.className = `bar-fill${p.state === "PAUSE" ? " paused" : ""}`;
+    $("layer").textContent = p.total_layers ? `${p.layer ?? 0} / ${p.total_layers}` : "—";
+    $("remaining").textContent = duration(p.remaining_min);
+    $("speed").textContent = SPEEDS[p.speed_level] || "—";
+  } else {
+    const kind = p.state === "FINISH" ? "ok" : p.state === "FAILED" || p.print_error ? "bad" : "idle";
+    const badge = el("span", `badge ${kind}`);
+    badge.innerHTML = ICONS[kind];
+    percent.append(badge);
+  }
+}
+
+function renderControls(p) {
+  const online = p.connection === "online";
+  const active = online && ACTIVE.has(p.state);
+  const light = $("light");
+  light.disabled = !online;
+  light.classList.toggle("on", p.light === true);
+  light.title = p.light ? "Turn chamber light off" : "Turn chamber light on";
+
+  $("controls").hidden = !active;
+  $("pause").textContent = p.state === "PAUSE" ? "Resume" : "Pause";
+  $("pause").classList.toggle("primary", p.state === "PAUSE");
+  const stop = $("stop");
+  stop.classList.toggle("confirm", stopArmed === selected);
+  stop.textContent = stopArmed === selected ? "Confirm stop" : "Stop";
 }
 
 function render() {
@@ -137,52 +227,17 @@ function render() {
   if (!printers[selected]) selected = 0;
   const p = printers[selected];
 
-  const active = ACTIVE.has(p.state);
-  const label =
-    p.connection === "online"
-      ? STATE_LABELS[p.state] || (p.state ? p.state.toLowerCase() : "Connected")
-      : p.connection === "offline"
-        ? "Offline"
-        : "Connecting";
-  $("state-pill").textContent = label;
-
-  $("task").textContent = p.task || (p.connection === "online" ? "No print job" : p.name);
-  $("stage").textContent =
-    p.connection === "offline"
-      ? p.connection_error || ""
-      : p.print_error
-        ? `Error ${p.print_error.toString(16).toUpperCase()}`
-        : active && p.stage
-          ? p.stage
-          : p.hms_count
-            ? `${p.hms_count} printer notice${p.hms_count > 1 ? "s" : ""}`
-            : "";
-
-  const pct = p.percent ?? 0;
-  const showPct = active || p.state === "FINISH" || p.state === "FAILED";
-  $("percent").innerHTML = showPct ? `${Math.round(pct)}<small>%</small>` : "";
-  const fill = $("bar-fill");
-  fill.style.width = `${showPct ? pct : 0}%`;
-  fill.className = `bar-fill${p.state === "PAUSE" ? " paused" : ""}${p.state === "FAILED" ? " failed" : ""}`;
-
-  $("layer").textContent = p.total_layers ? `${p.layer ?? 0} / ${p.total_layers}` : "—";
-  $("remaining").textContent = active ? duration(p.remaining_min) : "—";
-  $("eta").textContent = active && p.state !== "PAUSE" ? finishTime(p.remaining_min) : "—";
-
-  renderTemps(p);
-  renderCamera(p);
-
   const online = p.connection === "online";
-  const light = $("light");
-  light.disabled = !online;
-  light.classList.toggle("on", p.light === true);
-  const pause = $("pause");
-  pause.disabled = !online || !active;
-  pause.textContent = p.state === "PAUSE" ? "Resume" : "Pause";
-  const stop = $("stop");
-  stop.disabled = !online || !active;
-  stop.classList.toggle("confirm", stopArmed === selected);
-  stop.textContent = stopArmed === selected ? "Confirm stop" : "Stop";
+  $("state-pill").textContent = online
+    ? STATE_LABELS[p.state] || "Connected"
+    : p.connection === "offline"
+      ? "Offline"
+      : "Connecting";
+
+  renderCamera(p);
+  renderJob(p);
+  renderTemps(p);
+  renderControls(p);
 }
 
 async function command(action) {
@@ -196,10 +251,15 @@ async function command(action) {
   }
 }
 
-$("light").onclick = () => {
-  const p = printers[selected];
-  command(p.light ? "light_off" : "light_on");
+$("light").onclick = (e) => {
+  e.stopPropagation();
+  command(printers[selected].light ? "light_off" : "light_on");
 };
+$("expand").onclick = (e) => {
+  e.stopPropagation();
+  setExpanded(!expanded);
+};
+$("camera").ondblclick = () => setExpanded(!expanded);
 $("pause").onclick = () => command(printers[selected].state === "PAUSE" ? "resume" : "pause");
 $("stop").onclick = () => {
   if (stopArmed === selected) {
@@ -221,6 +281,9 @@ $("menu-button").onclick = (e) => {
   menu.hidden = !menu.hidden;
 };
 document.addEventListener("click", () => (menu.hidden = true));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && expanded) setExpanded(false);
+});
 document.querySelectorAll("[data-menu]").forEach((b) => {
   b.onclick = () => {
     menu.hidden = true;
@@ -237,7 +300,10 @@ listen("status", ({ payload }) => {
 });
 listen("camera", ({ payload }) => {
   camera = payload;
-  if (payload.id === selected && payload.state !== "live") $("frame").classList.remove("on");
+  if (payload.id === selected && payload.state !== "live") {
+    $("frame").classList.remove("on");
+    lastFrameAt = 0;
+  }
   render();
 });
 listen("frame", ({ payload }) => {
@@ -245,6 +311,9 @@ listen("frame", ({ payload }) => {
   const img = $("frame");
   img.src = `data:image/jpeg;base64,${payload.jpeg}`;
   img.classList.add("on");
+  const wasLive = lastFrameAt > 0 && Date.now() - lastFrameAt <= STALL_MS;
+  lastFrameAt = Date.now();
+  if (!wasLive) render();
 });
 listen("visibility", ({ payload }) => {
   visible = payload;
@@ -253,8 +322,13 @@ listen("visibility", ({ payload }) => {
     syncCamera();
   } else {
     $("frame").classList.remove("on");
+    lastFrameAt = 0;
+    menu.hidden = true;
   }
 });
+
+// Notices stalled frames and keeps the "Done at" clock current.
+setInterval(() => visible && printers.length && render(), 2000);
 
 new ResizeObserver(([entry]) => {
   invoke("fit_height", { height: Math.ceil(entry.target.getBoundingClientRect().height) });

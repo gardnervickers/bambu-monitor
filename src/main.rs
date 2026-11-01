@@ -54,6 +54,19 @@ fn fit_height(window: tauri::WebviewWindow, height: f64) {
     let _ = window.set_size(tauri::LogicalSize::new(width, height.clamp(200.0, 900.0)));
 }
 
+/// Switches between the compact popover and a larger camera view.
+#[tauri::command]
+fn set_expanded(window: tauri::WebviewWindow, expanded: bool) {
+    let width = if expanded { 760.0 } else { 420.0 };
+    let height = window
+        .inner_size()
+        .ok()
+        .zip(window.scale_factor().ok())
+        .map_or(640.0, |(size, scale)| f64::from(size.height) / scale);
+    let _ = window.set_size(tauri::LogicalSize::new(width, height));
+    let _ = window.move_window(Position::TrayBottomCenter);
+}
+
 #[tauri::command]
 fn reload(app: AppHandle) {
     app.restart();
@@ -99,7 +112,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_positioner::init())
         .manage(LastHidden(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![get_state, set_camera, printer_command, open_config, fit_height, reload, quit])
+        .invoke_handler(tauri::generate_handler![get_state, set_camera, printer_command, open_config, fit_height, set_expanded, reload, quit])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

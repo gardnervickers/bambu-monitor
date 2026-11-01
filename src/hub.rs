@@ -347,7 +347,7 @@ impl Hub {
         let _ = child.wait().await;
         let err = stderr_task.await.unwrap_or_default();
         if err.contains("Connection refused") {
-            bail!("the printer isn't serving video; turn on LAN Only Liveview in its network settings");
+            bail!("camera is off. Turn on LAN Only Liveview in the printer's network settings.");
         }
         let last = err.lines().last().unwrap_or("ffmpeg exited").replace(&config.access_code, "****");
         Err(anyhow!(last))
