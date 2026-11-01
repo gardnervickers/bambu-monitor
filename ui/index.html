@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bambu Monitor</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <header class="top">
+      <nav id="tabs" class="tabs" role="tablist"></nav>
+      <div class="menu">
+        <button id="menu-button" class="icon-button" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 20 20" width="16" height="16"><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="16" cy="10" r="1.6"/></svg>
+        </button>
+        <div id="menu" class="menu-panel" hidden>
+          <button data-menu="config">Edit printers…</button>
+          <button data-menu="reload">Reload config</button>
+          <hr>
+          <button data-menu="quit">Quit</button>
+        </div>
+      </div>
+    </header>
+
+    <section id="empty" class="empty" hidden>
+      <h2>No printers yet</h2>
+      <p id="empty-detail">Add your printers' IP address, serial number and LAN access code to the config file, then reload.</p>
+      <div class="row">
+        <button class="pill primary" data-menu="config">Edit printers…</button>
+        <button class="pill" data-menu="reload">Reload</button>
+      </div>
+    </section>
+
+    <section id="printer" hidden>
+      <div class="camera">
+        <img id="frame" alt="">
+        <div id="camera-msg" class="camera-msg">Connecting to camera…</div>
+        <span id="state-pill" class="state-pill"></span>
+        <span id="live" class="live" hidden><i></i>LIVE</span>
+      </div>
+
+      <div class="job">
+        <div class="job-head">
+          <div class="job-title">
+            <div id="task" class="task">—</div>
+            <div id="stage" class="stage"></div>
+          </div>
+          <div id="percent" class="percent"></div>
+        </div>
+        <div class="bar"><div id="bar-fill" class="bar-fill"></div></div>
+        <div class="facts">
+          <div><span class="k">Layer</span><span id="layer" class="v">—</span></div>
+          <div><span class="k">Remaining</span><span id="remaining" class="v">—</span></div>
+          <div><span class="k">Done at</span><span id="eta" class="v">—</span></div>
+        </div>
+      </div>
+
+      <div id="temps" class="temps"></div>
+
+      <div class="controls">
+        <button id="light" class="pill" title="Chamber light">
+          <svg viewBox="0 0 20 20" width="15" height="15"><path d="M10 2a6 6 0 0 0-3.5 10.9V15h7v-2.1A6 6 0 0 0 10 2Zm-3 15h6v1H7z"/></svg>
+          <span>Light</span>
+        </button>
+        <span class="spacer"></span>
+        <button id="pause" class="pill">Pause</button>
+        <button id="stop" class="pill danger">Stop</button>
+      </div>
+      <div id="notice" class="notice" hidden></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
