@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Bambu Monitor, installs it to ~/Applications, and starts it at login.
+# Builds Bambu Monitor, installs it to ~/Applications, and restarts it.
 #
 # The app and its ffmpeg must survive Nix garbage collection, so this script
 # relinks libiconv to the macOS copy and keeps ffmpeg alive with a GC root.
@@ -10,7 +10,6 @@ app_name="Bambu Monitor"
 label="me.vickers.bambu-monitor"
 support="$HOME/Library/Application Support/$label"
 dest="$HOME/Applications/$app_name.app"
-agent="$HOME/Library/LaunchAgents/$label.plist"
 
 nix develop -c cargo tauri build
 bundle="target/release/bundle/macos/$app_name.app"
@@ -32,29 +31,29 @@ codesign --force --deep --sign - "$bundle"
 mkdir -p "$support"
 nix build --inputs-from . nixpkgs#ffmpeg-headless.bin --out-link "$support/ffmpeg"
 
-launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+# nixcfg's home-manager owns the login agent (hosts/gardners-mbp/bambu-monitor.nix).
+agent_label="org.nix-community.home.bambu-monitor"
+legacy_agent="$HOME/Library/LaunchAgents/$label.plist"
+domain="gui/$(id -u)"
+
 pkill -x bambu-monitor 2>/dev/null || true
 mkdir -p "$HOME/Applications"
 rm -rf "$dest"
 cp -R "$bundle" "$dest"
 
-mkdir -p "$(dirname "$agent")"
-cat > "$agent" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$label</string>
-  <key>ProgramArguments</key>
-  <array><string>$dest/Contents/MacOS/bambu-monitor</string></array>
-  <key>RunAtLoad</key><true/>
-  <!-- Restart after a crash, but not after Quit. -->
-  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
-  <key>ProcessType</key><string>Interactive</string>
-</dict>
-</plist>
-PLIST
-launchctl bootstrap "gui/$(id -u)" "$agent"
+if launchctl print "$domain/$agent_label" >/dev/null 2>&1; then
+  # Drop the agent earlier versions of this script installed.
+  if [ -f "$legacy_agent" ]; then
+    launchctl bootout "$domain/$label" 2>/dev/null || true
+    rm -f "$legacy_agent"
+  fi
+  launchctl kickstart -k "$domain/$agent_label"
+elif launchctl print "$domain/$label" >/dev/null 2>&1; then
+  launchctl kickstart -k "$domain/$label"
+else
+  echo "No login agent found; apply nixcfg to start Bambu Monitor at login." >&2
+  open "$dest"
+fi
 
 echo "Installed $dest"
 echo "Set ffmpeg = \"$support/ffmpeg-bin/bin/ffmpeg\" in $support/config.toml for RTSPS cameras."

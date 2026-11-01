@@ -56,17 +56,12 @@ outside the repository.
 ```
 
 Builds a release bundle, installs it to `~/Applications/Bambu Monitor.app`, and
-registers a LaunchAgent (`me.vickers.bambu-monitor`) that starts it at login
-and restarts it after a crash (but not after Quit). It also pins ffmpeg with a
-Nix GC root next to the config; point `ffmpeg` in the config at the path it
-prints. Rerun it after pulling changes.
+restarts it. It also pins ffmpeg with a Nix GC root next to the config; point
+`ffmpeg` in the config at the path it prints. Rerun it after pulling changes.
 
-To uninstall:
-
-```sh
-launchctl bootout gui/$(id -u)/me.vickers.bambu-monitor
-rm -rf ~/Applications/"Bambu Monitor.app" ~/Library/LaunchAgents/me.vickers.bambu-monitor.plist
-```
+Starting at login is owned by nixcfg (`hosts/gardners-mbp/bambu-monitor.nix`),
+a home-manager launchd agent that restarts the app after a crash but not after
+Quit. To uninstall, remove that module, apply nixcfg, and delete the app.
 
 ## Development
 
