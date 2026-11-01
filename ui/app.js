@@ -263,6 +263,7 @@ new ResizeObserver(([entry]) => {
 (async () => {
   const state = await invoke("get_state");
   printers = state.printers;
+  visible = state.visible;
   if (state.config_error) $("empty-detail").textContent = state.config_error;
   render();
   syncCamera();

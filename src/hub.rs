@@ -28,6 +28,7 @@ pub struct Snapshot {
     pub printers: Vec<PrinterStatus>,
     pub config_error: Option<String>,
     pub config_path: String,
+    pub visible: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -106,6 +107,7 @@ impl Hub {
             printers: self.printers.lock().unwrap().iter().map(|p| p.status.clone()).collect(),
             config_error: self.config_error.clone(),
             config_path: self.config_path.display().to_string(),
+            visible: false,
         }
     }
 
@@ -115,6 +117,9 @@ impl Hub {
             f(&mut printers[id]);
             (printers[id].status.clone(), printers.iter().map(|p| p.status.clone()).collect::<Vec<_>>())
         };
+        if std::env::var_os("BAMBU_MONITOR_DEBUG").is_some() {
+            eprintln!("{}", serde_json::to_string(&status).unwrap_or_default());
+        }
         let _ = self.app.emit("status", status);
         self.update_tray_title(&all);
     }
@@ -156,6 +161,7 @@ impl Hub {
                     let _ = client.subscribe(&report_topic, QoS::AtMostOnce).await;
                     let pushall = json!({"pushing": {"sequence_id": "0", "command": "pushall"}});
                     let _ = client.publish(&request_topic, QoS::AtMostOnce, false, pushall.to_string()).await;
+                    eprintln!("{}: connected", config.name);
                     self.update(id, |p| {
                         p.status.connection = "online".into();
                         p.status.connection_error = None;
@@ -172,6 +178,7 @@ impl Hub {
                 }
                 Ok(_) => {}
                 Err(e) => {
+                    eprintln!("{}: mqtt error: {e}", config.name);
                     self.update(id, |p| {
                         p.status.connection = "offline".into();
                         p.status.connection_error = Some(e.to_string());
@@ -232,6 +239,7 @@ impl Hub {
                     CameraKind::Rtsps => hub.stream_rtsps(id, &config).await,
                 };
                 if let Err(e) = result {
+                    eprintln!("{}: camera error: {e:#}", config.name);
                     hub.camera_event(id, "error", Some(format!("{e:#}")));
                 }
                 tokio::time::sleep(RETRY).await;
@@ -246,6 +254,7 @@ impl Hub {
 
     fn frame(&self, id: usize, jpeg: &[u8], first: &mut bool) {
         if std::mem::take(first) {
+            eprintln!("camera {id}: first frame, {} bytes", jpeg.len());
             self.camera_event(id, "live", None);
         }
         let jpeg = base64::engine::general_purpose::STANDARD.encode(jpeg);
@@ -337,6 +346,9 @@ impl Hub {
         }
         let _ = child.wait().await;
         let err = stderr_task.await.unwrap_or_default();
+        if err.contains("Connection refused") {
+            bail!("the printer isn't serving video; turn on LAN Only Liveview in its network settings");
+        }
         let last = err.lines().last().unwrap_or("ffmpeg exited").replace(&config.access_code, "****");
         Err(anyhow!(last))
     }

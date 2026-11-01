@@ -19,8 +19,8 @@ use crate::hub::{Hub, Snapshot};
 struct LastHidden(Mutex<Option<Instant>>);
 
 #[tauri::command]
-fn get_state(hub: State<'_, Arc<Hub>>) -> Snapshot {
-    hub.snapshot()
+fn get_state(hub: State<'_, Arc<Hub>>, window: tauri::WebviewWindow) -> Snapshot {
+    Snapshot { visible: window.is_visible().unwrap_or(false), ..hub.snapshot() }
 }
 
 #[tauri::command]
@@ -148,6 +148,13 @@ fn main() {
                     hide(&handle);
                 }
             });
+
+            // For development: open the popover at launch, without a tray click.
+            if std::env::var_os("BAMBU_MONITOR_SHOW").is_some() {
+                let _ = window.move_window(Position::TopRight);
+                let _ = window.show();
+                let _ = app.emit("visibility", true);
+            }
             Ok(())
         })
         .run(tauri::generate_context!())
