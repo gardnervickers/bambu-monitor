@@ -49,6 +49,25 @@ outside the repository.
   any certificate from the configured host; the access code still
   authenticates the connection.
 
+## Install
+
+```sh
+./scripts/install.sh
+```
+
+Builds a release bundle, installs it to `~/Applications/Bambu Monitor.app`, and
+registers a LaunchAgent (`me.vickers.bambu-monitor`) that starts it at login
+and restarts it after a crash (but not after Quit). It also pins ffmpeg with a
+Nix GC root next to the config; point `ffmpeg` in the config at the path it
+prints. Rerun it after pulling changes.
+
+To uninstall:
+
+```sh
+launchctl bootout gui/$(id -u)/me.vickers.bambu-monitor
+rm -rf ~/Applications/"Bambu Monitor.app" ~/Library/LaunchAgents/me.vickers.bambu-monitor.plist
+```
+
 ## Development
 
 ```sh
@@ -58,8 +77,10 @@ cargo test           # status parsing tests
 cargo tauri build    # bundle target/release/bundle/macos/Bambu Monitor.app
 ```
 
-`nix develop` puts `ffmpeg` on the path and sets `BAMBU_MONITOR_FFMPEG`. A
-bundled app launched from Finder doesn't see that shell, so set `ffmpeg` in the
-config to an absolute path for the H2D camera.
+`nix develop` puts `ffmpeg` on the path and sets `BAMBU_MONITOR_FFMPEG`. The
+installed app doesn't see that shell, so it relies on the `ffmpeg` config path.
+
+`BAMBU_MONITOR_SHOW=1` opens the popover at launch and `BAMBU_MONITOR_DEBUG=1`
+logs every status update to stderr.
 
 `icons/make_icons.py` regenerates the app and menu bar icons.
