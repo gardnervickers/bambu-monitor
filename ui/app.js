@@ -28,8 +28,9 @@ let selected = 0;
 // The popover starts hidden; the backend announces when it opens.
 let visible = false;
 let expanded = false;
-let camera = { id: null, state: "connecting", message: null };
-let lastFrameAt = 0;
+// Per printer: { state, message, src, at }. Every camera streams while the
+// popover is open, so switching tabs just swaps in the cached latest frame.
+const cams = {};
 let stopArmed = null;
 
 try {
@@ -42,16 +43,28 @@ function select(id) {
   try {
     localStorage.setItem("selected", String(id));
   } catch {}
-  $("frame").classList.remove("on");
-  camera = { id, state: "connecting", message: null };
-  lastFrameAt = 0;
   stopArmed = null;
-  syncCamera();
+  showFrame();
   render();
 }
 
+function cam(id) {
+  return (cams[id] ??= { state: "connecting", message: null, src: null, at: 0 });
+}
+
+function showFrame() {
+  const img = $("frame");
+  const { src } = cam(selected);
+  if (src) {
+    if (img.src !== src) img.src = src;
+    img.classList.add("on");
+  } else {
+    img.classList.remove("on");
+  }
+}
+
 function syncCamera() {
-  invoke("set_camera", { id: visible && printers.length ? selected : null });
+  invoke("set_streaming", { on: visible && printers.length > 0 });
 }
 
 function setExpanded(value) {
@@ -129,9 +142,9 @@ function renderTemps(p) {
 
 function renderCamera(p) {
   const msg = $("camera-msg");
-  const ours = camera.id === selected;
-  const live = ours && camera.state === "live" && lastFrameAt > 0;
-  const stalled = live && Date.now() - lastFrameAt > STALL_MS;
+  const c = cam(selected);
+  const live = c.state === "live" && c.at > 0;
+  const stalled = live && Date.now() - c.at > STALL_MS;
   $("live").hidden = !live;
   $("live").classList.toggle("stalled", stalled);
   $("live-text").textContent = stalled ? "STALLED" : "LIVE";
@@ -139,13 +152,15 @@ function renderCamera(p) {
   let text = "";
   if (!live) {
     if (p.connection === "offline") text = "Printer offline";
-    else if (ours && camera.state === "error") text = sentence(camera.message || "camera unavailable");
+    else if (c.state === "error") text = sentence(c.message || "camera unavailable");
     else text = "Connecting to camera…";
   }
   $("camera-text").textContent = text;
   $("camera-off").toggleAttribute("hidden", live || text.startsWith("Connecting"));
-  msg.hidden = live;
-  msg.classList.toggle("loading", !live && text.startsWith("Connecting"));
+  // While reconnecting, the last frame beats a blank loading screen.
+  const connecting = text.startsWith("Connecting");
+  msg.hidden = live || (connecting && c.src != null);
+  msg.classList.toggle("loading", connecting);
 
   const active = ACTIVE.has(p.state);
   $("cam-progress-fill").parentElement.hidden = !active;
@@ -299,30 +314,39 @@ listen("status", ({ payload }) => {
   render();
 });
 listen("camera", ({ payload }) => {
-  camera = payload;
-  if (payload.id === selected && payload.state !== "live") {
-    $("frame").classList.remove("on");
-    lastFrameAt = 0;
+  const c = cam(payload.id);
+  c.state = payload.state;
+  c.message = payload.message;
+  if (payload.state === "error") {
+    c.src = null;
+    c.at = 0;
   }
-  render();
+  if (payload.id === selected) {
+    showFrame();
+    render();
+  }
 });
 listen("frame", ({ payload }) => {
+  const c = cam(payload.id);
+  const wasLive = c.at > 0 && Date.now() - c.at <= STALL_MS;
+  c.src = `data:image/jpeg;base64,${payload.jpeg}`;
+  c.at = Date.now();
   if (payload.id !== selected) return;
-  const img = $("frame");
-  img.src = `data:image/jpeg;base64,${payload.jpeg}`;
-  img.classList.add("on");
-  const wasLive = lastFrameAt > 0 && Date.now() - lastFrameAt <= STALL_MS;
-  lastFrameAt = Date.now();
+  showFrame();
   if (!wasLive) render();
 });
 listen("visibility", ({ payload }) => {
   visible = payload;
   if (visible) {
+    showFrame();
     render();
     syncCamera();
   } else {
-    $("frame").classList.remove("on");
-    lastFrameAt = 0;
+    // Keep the last frames to show while cameras reconnect next time.
+    for (const c of Object.values(cams)) {
+      c.state = "connecting";
+      c.at = 0;
+    }
     menu.hidden = true;
   }
 });

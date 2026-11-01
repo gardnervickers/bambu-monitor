@@ -24,8 +24,8 @@ fn get_state(hub: State<'_, Arc<Hub>>, window: tauri::WebviewWindow) -> Snapshot
 }
 
 #[tauri::command]
-fn set_camera(hub: State<'_, Arc<Hub>>, id: Option<usize>) {
-    hub.set_camera(id);
+fn set_streaming(hub: State<'_, Arc<Hub>>, on: bool) {
+    hub.set_streaming(on);
 }
 
 #[tauri::command]
@@ -81,7 +81,7 @@ fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
-    app.state::<Arc<Hub>>().set_camera(None);
+    app.state::<Arc<Hub>>().set_streaming(false);
     let _ = app.emit("visibility", false);
 }
 
@@ -112,7 +112,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_positioner::init())
         .manage(LastHidden(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![get_state, set_camera, printer_command, open_config, fit_height, set_expanded, reload, quit])
+        .invoke_handler(tauri::generate_handler![get_state, set_streaming, printer_command, open_config, fit_height, set_expanded, reload, quit])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

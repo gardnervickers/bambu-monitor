@@ -1,5 +1,5 @@
 //! Owns the printer connections: one MQTT session per printer for status and
-//! commands, plus at most one camera stream for whichever printer is on screen.
+//! commands, plus a camera stream per printer while the popover is open.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -58,7 +58,7 @@ pub struct Hub {
     config_path: PathBuf,
     config_error: Option<String>,
     printers: Mutex<Vec<Printer>>,
-    camera: Mutex<Option<(usize, JoinHandle<()>)>>,
+    cameras: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl Hub {
@@ -87,7 +87,7 @@ impl Hub {
             config_path,
             config_error,
             printers: Mutex::new(printers),
-            camera: Mutex::new(None),
+            cameras: Mutex::new(Vec::new()),
         })
     }
 
@@ -217,21 +217,26 @@ impl Hub {
         Ok(())
     }
 
-    /// Streams the given printer's camera, replacing any current stream.
-    pub fn set_camera(self: &Arc<Self>, id: Option<usize>) {
-        let mut camera = self.camera.lock().unwrap();
-        if let (Some(id), Some((current, _))) = (id, camera.as_ref())
-            && *current == id
-        {
+    /// Streams every printer's camera, or stops them all. Streaming them all
+    /// while the popover is open makes switching tabs instant.
+    pub fn set_streaming(self: &Arc<Self>, on: bool) {
+        let mut cameras = self.cameras.lock().unwrap();
+        if !on {
+            for task in cameras.drain(..) {
+                task.abort();
+            }
             return;
         }
-        if let Some((_, task)) = camera.take() {
-            task.abort();
+        if !cameras.is_empty() {
+            return;
         }
-        let Some(id) = id else { return };
-        let Some(config) = self.printers.lock().unwrap().get(id).map(|p| p.config.clone()) else { return };
+        let configs: Vec<_> = self.printers.lock().unwrap().iter().map(|p| p.config.clone()).collect();
+        *cameras = configs.into_iter().enumerate().map(|(id, config)| self.spawn_camera(id, config)).collect();
+    }
+
+    fn spawn_camera(self: &Arc<Self>, id: usize, config: PrinterConfig) -> JoinHandle<()> {
         let hub = self.clone();
-        let task = tauri::async_runtime::spawn(async move {
+        tauri::async_runtime::spawn(async move {
             loop {
                 hub.camera_event(id, "connecting", None);
                 let result = match config.camera_kind() {
@@ -244,8 +249,7 @@ impl Hub {
                 }
                 tokio::time::sleep(RETRY).await;
             }
-        });
-        *camera = Some((id, task));
+        })
     }
 
     fn camera_event(&self, id: usize, state: &'static str, message: Option<String>) {
