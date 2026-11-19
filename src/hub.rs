@@ -309,8 +309,10 @@ impl Hub {
     /// X1/H2 cameras: RTSPS, decoded by ffmpeg into a stream of JPEGs.
     async fn stream_rtsps(&self, id: usize, config: &PrinterConfig) -> Result<()> {
         let url = format!("rtsps://bblp:{}@{}:322/streaming/live/1", config.access_code, config.host);
+        // Printers present a self-signed certificate, and ffmpeg 8+ verifies
+        // TLS peers by default, so verification must be switched off.
         let mut child = tokio::process::Command::new(&self.ffmpeg)
-            .args(["-hide_banner", "-loglevel", "error", "-rtsp_transport", "tcp", "-i"])
+            .args(["-hide_banner", "-loglevel", "error", "-tls_verify", "0", "-rtsp_transport", "tcp", "-i"])
             .arg(&url)
             .args(["-an", "-vf", "fps=10,scale=1280:-2", "-c:v", "mjpeg", "-q:v", "5", "-f", "image2pipe", "-"])
             .stdin(std::process::Stdio::null())
@@ -353,7 +355,14 @@ impl Hub {
         if err.contains("Connection refused") {
             bail!("camera is off. Turn on LAN Only Liveview in the printer's network settings.");
         }
-        let last = err.lines().last().unwrap_or("ffmpeg exited").replace(&config.access_code, "****");
+        // ffmpeg's last line is a generic "Error opening input files: ...";
+        // the line naming the cause comes earlier.
+        let last = err
+            .lines()
+            .find(|l| !l.starts_with("Error opening input"))
+            .or_else(|| err.lines().last())
+            .unwrap_or("ffmpeg exited")
+            .replace(&config.access_code, "****");
         Err(anyhow!(last))
     }
 }
